@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sanal Yazı Tahtası PRO</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils"></script>
+
+    <style>
+        body { margin: 0; background-color: #000; overflow: hidden; color: white; font-family: sans-serif; }
+        #input_video { display: none; }
+        #output_canvas { width: 100vw; height: 100vh; display: block; }
+        #status {
+            position: absolute; top: 20px; left: 20px;
+            background: rgba(0, 0, 0, 0.7); padding: 12px 24px;
+            border-radius: 50px; border: 1px solid #444;
+            font-size: 14px; pointer-events: none; z-index: 100;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="status">Kamera hazırlanıyor...</div>
+    <video id="input_video" playsinline></video>
+    <canvas id="output_canvas"></canvas>
+
+    <script>
+        const videoElement = document.getElementById('input_video');
+        const canvasElement = document.getElementById('output_canvas');
+        const ctx = canvasElement.getContext('2d');
+        const statusDiv = document.getElementById('status');
+
+        let strokes = []; 
+        let currentStroke = null; 
+        let draggedStroke = null; 
+        let lastActionPos = null; 
+
+        // Tüm çizgileri ekrana basan fonksiyon
+        function redraw() {
+            ctx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.lineWidth = 6;
+            ctx.strokeStyle = 'white';
+
+            // Kayıtlı çizgiler
+            strokes.forEach(stroke => {
+                if (stroke.length < 2) return;
+                ctx.beginPath();
+                ctx.moveTo(stroke[0].x, stroke[0].y);
+                stroke.slice(1).forEach(p => ctx.lineTo(p.x, p.y));
+                ctx.stroke();
+            });
+
+            // O an çizilen çizgi
+            if (currentStroke && currentStroke.length > 1) {
+                ctx.beginPath();
+                ctx.moveTo(currentStroke[0].x, currentStroke[0].y);
+                currentStroke.slice(1).forEach(p => ctx.lineTo(p.x, p.y));
+                ctx.stroke();
+            }
+        }
+
+        // Çizgi yakalama algoritması
+        function findStroke(x, y) {
+            for (let i = strokes.length - 1; i >= 0; i--) {
+                for (let p of strokes[i]) {
+                    if (Math.hypot(p.x - x, p.y - y) < 40) return strokes[i];
+                }
+            }
+            return null;
+        }
+
+        function onResults(results) {
+            redraw();
+            let msg = "Elinizi gösterin";
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const hand = results.multiHandLandmarks[0];
+                const thumb = hand[4];  // Baş parmak
+                const index = hand[8];  // İşaret parmağı
+                const middle = hand[12]; // Orta parmak
+
+                const ix = (1 - index.x) * canvasElement.width;
+                const iy = index.y * canvasElement.height;
+                const tx = (1 - thumb.x) * canvasElement.width;
+                const ty = thumb.y * canvasElement.height;
+                const mx = (1 - middle.x) * canvasElement.width;
+                const my = middle.y * canvasElement.height;
+
+                const distDraw = Math.hypot(ix - mx, iy - my); // İşaret-Orta arası
+                const distGrab = Math.hypot(ix - tx, iy - ty); // İşaret-Baş arası
+
+                if (distDraw < 40) {
+                    // ÇİZİM MODU
+                    msg = "MOD: Çiziliyor (Yeşil)";
+                    if (!currentStroke) currentStroke = [];
+                    currentStroke.push({ x: ix, y: iy });
+                    ctx.fillStyle = "lime";
+                    ctx.beginPath(); ctx.arc(ix, iy, 8, 0, 7); ctx.fill();
+                    draggedStroke = null; lastActionPos = null;
+                } 
+                else if (distGrab < 45) {
+                    // TAŞIMA MODU
+                    const px = (ix + tx) / 2;
+                    const py = (iy + ty) / 2;
+                    if (currentStroke) { strokes.push(currentStroke); currentStroke = null; }
+                    if (!draggedStroke && !lastActionPos) draggedStroke = findStroke(px, py);
+                    
+                    if (draggedStroke && lastActionPos) {
+                        msg = "MOD: Taşıyor (Sarı)";
+                        const dx = px - lastActionPos.x;
+                        const dy = py - lastActionPos.y;
+                        draggedStroke.forEach(p => { p.x += dx; p.y += dy; });
+                    } else {
+                        msg = "MOD: Tutmaya Hazır";
+                    }
+                    lastActionPos = { x: px, y: py };
+                    ctx.fillStyle = "yellow";
+                    ctx.beginPath(); ctx.arc(px, py, 15, 0, 7); ctx.fill();
+                } 
+                else {
+                    // BOŞTA GEZİNME
+                    msg = "MOD: Geziniyor (Çizmek için İşaret+Orta birleştir)";
+                    if (currentStroke) { strokes.push(currentStroke); currentStroke = null; }
+                    draggedStroke = null; lastActionPos = null;
+                    
+                    ctx.fillStyle = "red";
+                    ctx.beginPath(); ctx.arc(ix, iy, 10, 0, 7); ctx.fill(); // İşaret
+                    ctx.fillStyle = "cyan";
+                    ctx.beginPath(); ctx.arc(tx, ty, 10, 0, 7); ctx.fill(); // Baş
+                }
+            }
+            statusDiv.innerText = msg;
+        }
+
+        const hands = new Hands({ locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}` });
+        hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.6 });
+        hands.onResults(onResults);
+
+        const camera = new Camera(videoElement, {
+            onFrame: async () => { await hands.send({image: videoElement}); },
+            width: 1280, height: 720
+        });
+        camera.start();
+
+        window.onload = () => {
+            canvasElement.width = window.innerWidth;
+            canvasElement.height = window.innerHeight;
+        };
+    </script>
+</body>
+</html>

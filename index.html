@@ -2,7 +2,7 @@
 <html lang="tr">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Sanal Yazı Tahtası PRO</title>
     
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands"></script>
@@ -10,20 +10,22 @@
 
     <style>
         body { margin: 0; background-color: #000; overflow: hidden; color: white; font-family: sans-serif; }
-        #input_video { display: none; }
+        /* Video gizli ama aktif olmalı */
+        #input_video { position: absolute; width: 1px; height: 1px; opacity: 0; }
         #output_canvas { width: 100vw; height: 100vh; display: block; }
         #status {
             position: absolute; top: 20px; left: 20px;
-            background: rgba(0, 0, 0, 0.7); padding: 12px 24px;
-            border-radius: 50px; border: 1px solid #444;
-            font-size: 14px; pointer-events: none; z-index: 100;
+            background: rgba(0, 0, 0, 0.8); padding: 12px 24px;
+            border-radius: 50px; border: 1px solid #00ff00;
+            font-size: 13px; pointer-events: none; z-index: 100;
+            box-shadow: 0 0 10px rgba(0,255,0,0.3);
         }
     </style>
 </head>
 <body>
 
-    <div id="status">Kamera hazırlanıyor...</div>
-    <video id="input_video" playsinline></video>
+    <div id="status">Sistem başlatılıyor (İzinleri onaylayın)...</div>
+    <video id="input_video" playsinline autoplay muted></video>
     <canvas id="output_canvas"></canvas>
 
     <script>
@@ -37,7 +39,6 @@
         let draggedStroke = null; 
         let lastActionPos = null; 
 
-        // Tüm çizgileri ekrana basan fonksiyon
         function redraw() {
             ctx.clearRect(0, 0, canvasElement.width, canvasElement.height);
             ctx.lineCap = 'round';
@@ -45,7 +46,6 @@
             ctx.lineWidth = 6;
             ctx.strokeStyle = 'white';
 
-            // Kayıtlı çizgiler
             strokes.forEach(stroke => {
                 if (stroke.length < 2) return;
                 ctx.beginPath();
@@ -54,7 +54,6 @@
                 ctx.stroke();
             });
 
-            // O an çizilen çizgi
             if (currentStroke && currentStroke.length > 1) {
                 ctx.beginPath();
                 ctx.moveTo(currentStroke[0].x, currentStroke[0].y);
@@ -63,7 +62,6 @@
             }
         }
 
-        // Çizgi yakalama algoritması
         function findStroke(x, y) {
             for (let i = strokes.length - 1; i >= 0; i--) {
                 for (let p of strokes[i]) {
@@ -75,13 +73,13 @@
 
         function onResults(results) {
             redraw();
-            let msg = "Elinizi gösterin";
+            let msg = "Kamera Aktif: Elinizi gösterin";
 
             if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
                 const hand = results.multiHandLandmarks[0];
-                const thumb = hand[4];  // Baş parmak
-                const index = hand[8];  // İşaret parmağı
-                const middle = hand[12]; // Orta parmak
+                const thumb = hand[4];  
+                const index = hand[8];  
+                const middle = hand[12]; 
 
                 const ix = (1 - index.x) * canvasElement.width;
                 const iy = index.y * canvasElement.height;
@@ -90,11 +88,10 @@
                 const mx = (1 - middle.x) * canvasElement.width;
                 const my = middle.y * canvasElement.height;
 
-                const distDraw = Math.hypot(ix - mx, iy - my); // İşaret-Orta arası
-                const distGrab = Math.hypot(ix - tx, iy - ty); // İşaret-Baş arası
+                const distDraw = Math.hypot(ix - mx, iy - my); 
+                const distGrab = Math.hypot(ix - tx, iy - ty); 
 
                 if (distDraw < 40) {
-                    // ÇİZİM MODU
                     msg = "MOD: Çiziliyor (Yeşil)";
                     if (!currentStroke) currentStroke = [];
                     currentStroke.push({ x: ix, y: iy });
@@ -103,7 +100,6 @@
                     draggedStroke = null; lastActionPos = null;
                 } 
                 else if (distGrab < 45) {
-                    // TAŞIMA MODU
                     const px = (ix + tx) / 2;
                     const py = (iy + ty) / 2;
                     if (currentStroke) { strokes.push(currentStroke); currentStroke = null; }
@@ -122,15 +118,14 @@
                     ctx.beginPath(); ctx.arc(px, py, 15, 0, 7); ctx.fill();
                 } 
                 else {
-                    // BOŞTA GEZİNME
                     msg = "MOD: Geziniyor (Çizmek için İşaret+Orta birleştir)";
                     if (currentStroke) { strokes.push(currentStroke); currentStroke = null; }
                     draggedStroke = null; lastActionPos = null;
                     
                     ctx.fillStyle = "red";
-                    ctx.beginPath(); ctx.arc(ix, iy, 10, 0, 7); ctx.fill(); // İşaret
+                    ctx.beginPath(); ctx.arc(ix, iy, 10, 0, 7); ctx.fill(); 
                     ctx.fillStyle = "cyan";
-                    ctx.beginPath(); ctx.arc(tx, ty, 10, 0, 7); ctx.fill(); // Baş
+                    ctx.beginPath(); ctx.arc(tx, ty, 10, 0, 7); ctx.fill(); 
                 }
             }
             statusDiv.innerText = msg;
@@ -144,7 +139,14 @@
             onFrame: async () => { await hands.send({image: videoElement}); },
             width: 1280, height: 720
         });
-        camera.start();
+
+        // Hata ayıklama ile başlatma
+        camera.start().then(() => {
+            statusDiv.innerText = "Kamera açıldı, modeller yükleniyor...";
+        }).catch(err => {
+            statusDiv.innerText = "Hata: " + err;
+            console.error(err);
+        });
 
         window.onload = () => {
             canvasElement.width = window.innerWidth;
